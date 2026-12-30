@@ -1,0 +1,13 @@
+{
+ "sources": [],
+ "output": "",
+ "cq": 28,
+ "jobs": 2,
+ "min_size_mb": 10,
+ "bpp_min": 0.05,
+ "skip_hdr": true,
+ "downscale": false,
+ "ffmpeg_dir": "",
+ "exclusions": [],
+ "cpu_fallback": false
+}
