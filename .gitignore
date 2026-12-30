@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.log
+_video_shrink/
+_Quarantine/
+nvenc_report.txt
