@@ -68,29 +68,34 @@ class App:
         self._tabs = [self.tab_compress, self.tab_report, self.tab_compare,
                       self.tab_dupes, self.tab_diag]
 
-        bar = ft.TabBar(
-            tabs=[
-                ft.Tab(label='Сжатие', icon=ft.Icons.COMPRESS),
-                ft.Tab(label='Отчёты', icon=ft.Icons.INSERT_CHART_OUTLINED),
-                ft.Tab(label='Сравнение', icon=ft.Icons.COMPARE),
-                ft.Tab(label='Дубликаты', icon=ft.Icons.COPY),
-                ft.Tab(label='Диагностика', icon=ft.Icons.BUILD),
+        # левое вертикальное меню вместо верхней полосы вкладок
+        self.nav = ft.NavigationRail(
+            destinations=[
+                ft.NavigationRailDestination(icon=ft.Icons.COMPRESS_OUTLINED,
+                                             selected_icon=ft.Icons.COMPRESS,
+                                             label='Сжатие'),
+                ft.NavigationRailDestination(icon=ft.Icons.INSERT_CHART_OUTLINED,
+                                             selected_icon=ft.Icons.INSERT_CHART,
+                                             label='Отчёты'),
+                ft.NavigationRailDestination(icon=ft.Icons.COMPARE_OUTLINED,
+                                             selected_icon=ft.Icons.COMPARE,
+                                             label='Сравнение'),
+                ft.NavigationRailDestination(icon=ft.Icons.COPY_OUTLINED,
+                                             selected_icon=ft.Icons.COPY,
+                                             label='Дубликаты'),
+                ft.NavigationRailDestination(icon=ft.Icons.BUILD_OUTLINED,
+                                             selected_icon=ft.Icons.BUILD,
+                                             label='Диагностика'),
             ],
-            divider_color=ft.Colors.with_opacity(0.15, ft.Colors.WHITE),
-            indicator_color=ft.Colors.TEAL_400,
+            selected_index=0,
+            label_type=ft.NavigationRailLabelType.ALL,
+            on_change=self.on_nav,
+            min_width=88,
         )
-        views = ft.TabBarView(
-            controls=[t.view for t in self._tabs],
-            expand=True,
-        )
-        tabs = ft.Tabs(
-            length=len(self._tabs),
-            content=ft.Column(controls=[bar, views], spacing=0, expand=True),
-            expand=True,
-            on_change=self.on_tab_change,
-        )
+        self.view_host = ft.Container(content=self._tabs[0].view, expand=True)
+        body = ft.Row([self.nav, self.view_host], spacing=0, expand=True)
 
-        footer = ft.Container(
+        self.footer = ft.Container(
             ft.Column([
                 self.lbl_phase,
                 self.bar_all,
@@ -108,8 +113,7 @@ class App:
             padding=ft.Margin(left=12, right=12, top=6, bottom=10),
         )
 
-        page.add(tabs, footer)
-        self.tabs = tabs
+        page.add(body, self.footer)
         page.run_task(self._poll_loop)
         page.run_thread(self._startup_status)
 
@@ -144,16 +148,26 @@ class App:
         except Exception:
             pass
 
-    def on_tab_change(self, e=None):
-        """Обновлять содержимое вкладки при её открытии."""
-        try:
-            idx = self.tabs.selected_index
-        except Exception:
-            return
+    # вкладки, на которых показывается нижняя панель (статус+журнал)
+    FOOTER_TABS = (0, 3)
+
+    def show_tab(self, idx):
+        """Открыть вкладку по индексу (обновляет содержимое при открытии)."""
+        self.nav.selected_index = idx
+        self.view_host.content = self._tabs[idx].view
+        self.footer.visible = idx in self.FOOTER_TABS
         if idx == 1:
             self.tab_report.rebuild()
         elif idx == 2:
             self.tab_compare.refresh()
+        self.page.update()
+
+    def on_nav(self, e=None):
+        try:
+            idx = self.nav.selected_index
+        except Exception:
+            return
+        self.show_tab(idx)
 
     # ================= сообщения из рабочих потоков =================
     def msg(self, kind, *a):

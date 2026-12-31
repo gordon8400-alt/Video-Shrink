@@ -1,6 +1,6 @@
 {
  "sources": [],
- "output": "",
+ "output": "/tmp/vshrink_fake",
  "cq": 28,
  "jobs": 2,
  "min_size_mb": 10,
@@ -9,5 +9,12 @@
  "downscale": false,
  "ffmpeg_dir": "",
  "exclusions": [],
- "cpu_fallback": false
+ "cpu_fallback": false,
+ "dup_samples": 12,
+ "dup_thr": 10,
+ "dup_ratio": 0.7,
+ "dup_min_dur": 3,
+ "dup_jobs": 3,
+ "dup_gpu": true,
+ "dup_quarantine": ""
 }

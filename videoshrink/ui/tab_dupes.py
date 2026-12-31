@@ -67,7 +67,7 @@ class TabDupes:
         self.lbl_status = ft.Text('Готов к работе.', size=13, weight=ft.FontWeight.BOLD)
 
         # ---------- результаты ----------
-        self.results = ft.Column([], expand=True, spacing=6)
+        self.results = ft.Column([], scroll=ft.ScrollMode.AUTO, expand=True, spacing=6)
         self.btn_quarantine = ft.FilledButton(
             'Переместить отмеченные в карантин', icon=ft.Icons.MOVE_UP,
             on_click=self.quarantine_clicked, disabled=True,
@@ -113,7 +113,7 @@ class TabDupes:
     def _rebuild_src(self):
         self.src_list.controls = [
             ft.Row([ft.Icon(ft.Icons.FOLDER_OUTLINED, size=16, color=ft.Colors.AMBER_300),
-                    ft.Text(p, size=12, expand=True, selectable=True)], spacing=6)
+                    ft.Text(p, size=12, expand=True)], spacing=6)
             for p in self.src_paths]
         self.app.page.update()
 
@@ -220,6 +220,7 @@ class TabDupes:
             msg('dup_groups', groups, items)
         except Exception as ex:
             msg('fatal', f'Поиск дубликатов прерван: {ex}')
+            msg('dup_done', f'Ошибка: {str(ex)[:120]}', None)
 
     # ================= результаты =================
     def _show_groups(self, groups, items):
@@ -324,10 +325,21 @@ class TabDupes:
 
     # ================= сообщения/состояние =================
     def on_message(self, kind, a):
+        if kind == 'prog':
+            d, total, name = a
+            self.lbl_status.value = f'Идёт процесс создания отпечатков, подождите ({d}/{total})…'
+            self.app.lbl_phase.value = f'Дубликаты: отпечатки {d}/{total}'
+            self.app.bar_all.value = (d / total) if total else 0
+            self.app.lbl_file.value = name
+            return True
         if kind == 'dup_groups':
             groups, items = a
             self._show_groups(groups, items)
+            self._finish()
+            self.lbl_status.value = (f'Найдено групп: {len(groups)}.' if groups
+                                     else 'Дубликатов не найдено.')
             self.app.lbl_phase.value = 'Поиск дубликатов завершён.'
+            self.app.bar_all.value = 0
             return True
         if kind == 'dup_done':
             self._finish()

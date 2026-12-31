@@ -11,7 +11,7 @@ import flet as ft
 
 from ..common import human, norm, resolve_tools
 from ..core import (scan_worker, encode_worker, nvenc_selftest, gpu_driver_version,
-                    decide, save_analysis_history)
+                    decide, save_analysis_history, result_summary)
 
 
 class TabCompress:
@@ -83,7 +83,24 @@ class TabCompress:
                 self._card('2. Папка для результатов', [
                     ft.Row([self.tf_out, self.btn_pick_out, self.btn_open_out], spacing=8),
                 ]),
-                self._card('3. Настройки', [
+                self._settings_tile(),
+                ft.Row([self.btn_scan, self.btn_enc, self.btn_stop, self.btn_gpu],
+                       spacing=10, wrap=True),
+            ], spacing=10, scroll=ft.ScrollMode.AUTO, expand=True),
+            padding=14, expand=True,
+        )
+        self.check_ff()
+
+    def _settings_tile(self):
+        """Скрываемый блок настроек (меняются редко)."""
+        first_run = (not self.src_paths) or not (self.app.st.get('ffmpeg_dir')
+                                                 or self.app.st.get('output'))
+        return ft.ExpansionTile(
+            title=ft.Text('3. Настройки (по умолчанию — оптимальные, можно не трогать)',
+                          size=13, weight=ft.FontWeight.BOLD, color=ft.Colors.TEAL_200),
+            expanded=bool(first_run),
+            controls=[
+                ft.Column([
                     ft.Row([ft.Container(self.lbl_cq, expand=True),
                             ft.Container(self.lbl_jobs, expand=True)], spacing=8),
                     ft.Row([ft.Container(self.slider_cq, expand=True),
@@ -92,13 +109,10 @@ class TabCompress:
                     self.ck_ds,
                     self.ck_cpu,
                     ft.Row([self.tf_ff, self.btn_pick_ff, self.lbl_ff], spacing=8),
-                ]),
-                ft.Row([self.btn_scan, self.btn_enc, self.btn_stop, self.btn_gpu],
-                       spacing=10, wrap=True),
-            ], spacing=10, scroll=ft.ScrollMode.AUTO, expand=True),
-            padding=14, expand=True,
+                ], spacing=8),
+            ],
+            controls_padding=ft.Padding(left=12, right=12, bottom=10),
         )
-        self.check_ff()
 
     # ----------------------------------------------------------------
     def _card(self, title, controls):
@@ -116,7 +130,7 @@ class TabCompress:
             row = ft.Container(
                 ft.Row([
                     ft.Icon(ft.Icons.FOLDER_OUTLINED, size=16, color=ft.Colors.AMBER_300),
-                    ft.Text(p, size=12, expand=True, selectable=True),
+                    ft.Text(p, size=12, expand=True),
                 ], spacing=6),
                 border=ft.Border.all(1, ft.Colors.with_opacity(0.2, ft.Colors.WHITE)),
                 border_radius=6, padding=6,
@@ -404,12 +418,22 @@ class TabCompress:
                 it['action'], it['reason'] = decide(it, st)
             self.app.msg('phase', 'Сжатие… Можно идти пить чай.')
             state = encode_worker(self.app.inv, st, tools, self.app.cancel, self.app.msg)
-            self.app.msg('report_result')
+            # сводка считается прямо здесь, в потоке: не полагаемся на
+            # асинхронную обработку сообщений интерфейсом (раньше это
+            # приводило к «NoneType is not subscriptable» после завершения)
+            try:
+                summ = result_summary(self.app.inv, st, state)
+                self.app.result = summ
+                self.app.msg('report_result')
+            except Exception as ex:
+                self.app.msg('log', 'Не удалось построить сводку: ' + str(ex)[:200])
+                summ = None
             if self.app.cancel.is_set():
                 s = ('Остановлено пользователем. Прогресс сохранён — следующий запуск '
                      'продолжит с того же места.')
+            elif summ is None:
+                s = 'Готово. Детали — в журнале.'
             else:
-                summ = self.app.result
                 s = (f'Готово! Сжато: {summ["counts"].get("done", 0)}, '
                      f'оставлено как есть: {summ["counts"].get("kept_original", 0)}, '
                      f'исключено: {summ["counts"].get("excluded", 0)}, '

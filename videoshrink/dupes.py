@@ -183,8 +183,12 @@ def scan(sources, out_dir, samples, min_dur, jobs, use_gpu, cancel, msg, tools):
         finally:
             with lock:
                 done[0] += 1
-                if done[0] % 10 == 0 or done[0] == total:
-                    msg('prog', done[0], total)
+                d = done[0]
+                # прогресс по каждому файлу: в статус, в журнал и в общую полосу
+                msg('prog', d, total, os.path.basename(p))
+                if d % 5 == 0 or d == total:
+                    msg('log', f'[{d}/{total}] отпечатки: {os.path.basename(p)}')
+                if d % 20 == 0 or d == total:
                     try:
                         cache_file.write_text(json.dumps(cache, ensure_ascii=False),
                                               encoding='utf-8')

@@ -116,6 +116,7 @@ class TabReport:
         try:
             inv = load_analysis_file(self.app.st.get('output') or '', fn)
             self.app.inv = inv
+            self._excl_marks = set()
             self.mode = 'scan'
             self.seg_mode.selected = {'scan'}
             self.rebuild()
@@ -185,17 +186,18 @@ class TabReport:
         self.tf_search = ft.TextField(label='Поиск по имени', width=220,
                                       on_change=lambda e: self._fill_scan_list())
         self.lbl_sel = ft.Text('', size=12, color=ft.Colors.AMBER_200)
+        btn_add_excl = ft.FilledButton('Добавить в исключения', icon=ft.Icons.PLAYLIST_ADD_CHECK,
+                                       on_click=self.apply_exclusions)
         btn_clear = ft.OutlinedButton('Сбросить исключения', icon=ft.Icons.CLEAR_ALL,
                                       on_click=self.clear_exclusions)
+        self.scan_list = ft.Column([], scroll=ft.ScrollMode.AUTO, expand=True, spacing=4)
         body_col = ft.Column([
             self._history_row(inv),
-            ft.Row([self.dd_filter, self.tf_search, self.lbl_sel, btn_clear], spacing=10,
-                   wrap=True),
-            ft.Container(ft.Column([], expand=True, spacing=4),
-                         expand=True)
+            ft.Row([self.dd_filter, self.tf_search, self.lbl_sel, btn_add_excl, btn_clear],
+                   spacing=10, wrap=True),
+            self.scan_list,
         ], spacing=8, expand=True)
         self.body.controls = [body_col]
-        self.scan_list = body_col.controls[2].content
         self._fill_scan_list()
 
     def _stat(self, label, value, color):
@@ -212,6 +214,8 @@ class TabReport:
         inv = self.app.inv
         if not inv or not hasattr(self, 'scan_list'):
             return
+        if not hasattr(self, '_excl_marks'):
+            self._excl_marks = set()
         flt = self.dd_filter.value if hasattr(self, 'dd_filter') else 'Все'
         q = (self.tf_search.value or '').lower() if hasattr(self, 'tf_search') else ''
         excl = {norm(p) for p in self.app.st.get('exclusions') or []}
@@ -228,7 +232,8 @@ class TabReport:
             rows.append(it)
         controls = []
         for it in rows:
-            is_excl = norm(it['path']) in excl
+            is_excl = (norm(it['path']) in excl
+                       or norm(it['path']) in getattr(self, '_excl_marks', set()))
             controls.append(self._scan_row(it, is_excl))
         if not controls:
             controls = [ft.Text('Ничего не найдено по фильтру.', size=12,
@@ -238,9 +243,17 @@ class TabReport:
                 f'Показаны первые {ROW_LIMIT} из {len(rows)} файлов — уточните фильтр или поиск.',
                 size=11, color=ft.Colors.with_opacity(0.55, ft.Colors.WHITE))]
         self.scan_list.controls = controls
-        n_excl = len(self.app.st.get('exclusions') or [])
-        self.lbl_sel.value = f'Исключений: {n_excl}'
+        self._upd_sel_label()
         self.app.page.update()
+
+    def _upd_sel_label(self):
+        n_excl = len(self.app.st.get('exclusions') or [])
+        n_mark = len(getattr(self, '_excl_marks', ()))
+        parts = []
+        if n_mark:
+            parts.append(f'Отмечено галочками: {n_mark}')
+        parts.append(f'Исключений: {n_excl}')
+        self.lbl_sel.value = ' · '.join(parts)
 
     def _scan_row(self, it, is_excl):
         status_color = (ft.Colors.RED_300 if it['action'] == 'skip'
@@ -250,7 +263,8 @@ class TabReport:
                 f"{it['bitrate'] // 1000} кбит/с · {str(it['creation'])[:10]}")
         reason = '' if it['action'] == 'encode' else f" · {it['reason']}"
         hdr = ' · HDR' if it['hdr'] else ''
-        cb = ft.Checkbox(value=is_excl, tooltip='Исключить из сжатия (галочка = не сжимать)',
+        cb = ft.Checkbox(value=is_excl,
+                         tooltip='Отметить для исключения, затем кнопка «Добавить в исключения»',
                          on_change=lambda e, it_=it: self.toggle_exclusion(it_, e.control.value))
         return ft.Container(
             ft.Row([
@@ -282,17 +296,38 @@ class TabReport:
         )
 
     def toggle_exclusion(self, it, checked):
-        lst = list(self.app.st.get('exclusions') or [])
+        """Галочка только помечает файл; применение — кнопкой «Добавить в исключения»."""
         k = norm(it['path'])
-        lst = [p for p in lst if norm(p) != k]
         if checked:
-            lst.append(it['path'])
+            self._excl_marks.add(k)
+        else:
+            self._excl_marks.discard(k)
+        self._upd_sel_label()
+        self.app.page.update()
+
+    def apply_exclusions(self, e=None):
+        """Применить отметки галочками к списку исключений."""
+        marks = getattr(self, '_excl_marks', set())
+        if not marks:
+            self.app.show_snack('Ничего не отмечено галочками.')
+            return
+        lst = list(self.app.st.get('exclusions') or [])
+        have = {norm(p) for p in lst}
+        added = 0
+        for m in marks:
+            if m not in have:
+                lst.append(m)
+                added += 1
         self.app.st['exclusions'] = lst
         self.app.save()
         self.app.msg('excl_changed')
+        self._upd_sel_label()
+        self.app.page.update()
+        self.app.show_snack(f'Добавлено в исключения: {added} (всего {len(lst)}).')
 
     def clear_exclusions(self, e=None):
         self.app.st['exclusions'] = []
+        self._excl_marks = set()
         self.app.save()
         self._fill_scan_list()
         self.app.msg('excl_changed')
@@ -402,7 +437,7 @@ class TabReport:
                                    '«Проверить и отметить готовые».', size=12,
                                    color=ft.Colors.with_opacity(0.7, ft.Colors.WHITE))
 
-        self.result_list = ft.Column([], expand=True, spacing=4)
+        self.result_list = ft.Column([], scroll=ft.ScrollMode.AUTO, expand=True, spacing=4)
         self._fill_result_list()
 
         self.body.controls = [ft.Column([
@@ -588,13 +623,13 @@ class TabReport:
             self.mode = 'scan'
             self.seg_mode.selected = {'scan'}
             self.rebuild()
-            self.app.tabs.selected_index = 1
+            self.app.show_tab(1)
             return True
         if kind == 'report_result':
             self.mode = 'result'
             self.seg_mode.selected = {'result'}
             self.rebuild()
-            self.app.tabs.selected_index = 1
+            self.app.show_tab(1)
             return True
         if kind == 'replace_list':
             pairs, tools = a
