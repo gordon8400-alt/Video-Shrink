@@ -46,7 +46,7 @@ class TabDiag:
                 ft.Row([self.btn_full, self.btn_quick, self.btn_stop, self.btn_driver,
                         self.btn_save, self.lbl_status], spacing=10, wrap=True),
                 self.report_box,
-            ], spacing=10, expand=True),
+            ], spacing=10, expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             padding=14, expand=True,
         )
 

@@ -27,6 +27,7 @@ STATUS_COLORS = {
     'pending': ft.Colors.AMBER_200, 'replaced': ft.Colors.PURPLE_200,
 }
 CATS = ['Все', 'В сжатие', 'Пропуск', '4K', '2K', 'FullHD', 'HD', 'SD']
+ROW_LIMIT = 300   # Column не виртуализирован — ограничиваем количество строк
 
 
 class TabReport:
@@ -46,7 +47,7 @@ class TabReport:
         self.summary_box = ft.Row([], spacing=10, wrap=True)
         self.body = ft.Column([ft.Text('Пока нет данных. Запустите анализ на вкладке «Сжатие».',
                                        color=ft.Colors.with_opacity(0.6, ft.Colors.WHITE))],
-                              expand=True, scroll=ft.ScrollMode.AUTO)
+                              expand=True)
 
         self.view = ft.Container(
             ft.Column([
@@ -181,7 +182,7 @@ class TabReport:
         self.dd_filter = ft.Dropdown(
             value='Все', options=[ft.DropdownOption(c) for c in CATS],
             label='Фильтр', width=170, on_select=lambda e: self._fill_scan_list())
-        self.tf_search = ft.TextField(label='Поиск по имени', width=220, expand=True,
+        self.tf_search = ft.TextField(label='Поиск по имени', width=220,
                                       on_change=lambda e: self._fill_scan_list())
         self.lbl_sel = ft.Text('', size=12, color=ft.Colors.AMBER_200)
         btn_clear = ft.OutlinedButton('Сбросить исключения', icon=ft.Icons.CLEAR_ALL,
@@ -190,8 +191,8 @@ class TabReport:
             self._history_row(inv),
             ft.Row([self.dd_filter, self.tf_search, self.lbl_sel, btn_clear], spacing=10,
                    wrap=True),
-            ft.Container(ft.ListView([], expand=True, spacing=4, padding=2),
-                         expand=True),
+            ft.Container(ft.Column([], expand=True, spacing=4),
+                         expand=True)
         ], spacing=8, expand=True)
         self.body.controls = [body_col]
         self.scan_list = body_col.controls[2].content
@@ -232,6 +233,10 @@ class TabReport:
         if not controls:
             controls = [ft.Text('Ничего не найдено по фильтру.', size=12,
                                 color=ft.Colors.with_opacity(0.5, ft.Colors.WHITE))]
+        elif len(controls) > ROW_LIMIT:
+            controls = controls[:ROW_LIMIT] + [ft.Text(
+                f'Показаны первые {ROW_LIMIT} из {len(rows)} файлов — уточните фильтр или поиск.',
+                size=11, color=ft.Colors.with_opacity(0.55, ft.Colors.WHITE))]
         self.scan_list.controls = controls
         n_excl = len(self.app.st.get('exclusions') or [])
         self.lbl_sel.value = f'Исключений: {n_excl}'
@@ -397,7 +402,7 @@ class TabReport:
                                    '«Проверить и отметить готовые».', size=12,
                                    color=ft.Colors.with_opacity(0.7, ft.Colors.WHITE))
 
-        self.result_list = ft.ListView([], expand=True, spacing=4, padding=2)
+        self.result_list = ft.Column([], expand=True, spacing=4)
         self._fill_result_list()
 
         self.body.controls = [ft.Column([
@@ -421,6 +426,11 @@ class TabReport:
         if not controls:
             controls = [ft.Text('Нет файлов в сжатии.', size=12,
                                 color=ft.Colors.with_opacity(0.5, ft.Colors.WHITE))]
+        elif len(controls) > ROW_LIMIT:
+            controls = controls[:ROW_LIMIT] + [ft.Text(
+                f'Показаны первые {ROW_LIMIT} из {len(self._rows)} файлов — '
+                'уточните фильтр или поиск.',
+                size=11, color=ft.Colors.with_opacity(0.55, ft.Colors.WHITE))]
         self.result_list.controls = controls
 
     def _result_row(self, r):

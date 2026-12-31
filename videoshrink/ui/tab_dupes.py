@@ -12,7 +12,7 @@ import flet as ft
 from ..common import human, dur_str, resolve_tools, open_in_shell
 from ..dupes import scan, find_groups, quality_score, quarantine
 
-GROUP_LIMIT_ROWS = 400
+GROUP_LIMIT_ROWS = 100
 
 
 class TabDupes:
@@ -67,7 +67,7 @@ class TabDupes:
         self.lbl_status = ft.Text('Готов к работе.', size=13, weight=ft.FontWeight.BOLD)
 
         # ---------- результаты ----------
-        self.results = ft.ListView([], expand=True, spacing=6, padding=2)
+        self.results = ft.Column([], expand=True, spacing=6)
         self.btn_quarantine = ft.FilledButton(
             'Переместить отмеченные в карантин', icon=ft.Icons.MOVE_UP,
             on_click=self.quarantine_clicked, disabled=True,
@@ -95,7 +95,7 @@ class TabDupes:
                            spacing=10, wrap=True),
                     self.results,
                 ], expand=True),
-            ], spacing=10, expand=True, scroll=ft.ScrollMode.AUTO),
+            ], spacing=10, expand=True),
             padding=14, expand=True,
         )
         self.from_settings(silent=True)

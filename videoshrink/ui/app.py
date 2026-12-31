@@ -87,6 +87,7 @@ class App:
             length=len(self._tabs),
             content=ft.Column(controls=[bar, views], spacing=0, expand=True),
             expand=True,
+            on_change=self.on_tab_change,
         )
 
         footer = ft.Container(
@@ -142,6 +143,17 @@ class App:
                               'отчёты на вкладке «Отчёты».')
         except Exception:
             pass
+
+    def on_tab_change(self, e=None):
+        """Обновлять содержимое вкладки при её открытии."""
+        try:
+            idx = self.tabs.selected_index
+        except Exception:
+            return
+        if idx == 1:
+            self.tab_report.rebuild()
+        elif idx == 2:
+            self.tab_compare.refresh()
 
     # ================= сообщения из рабочих потоков =================
     def msg(self, kind, *a):

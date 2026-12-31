@@ -104,7 +104,7 @@ class TabCompare:
                     self.btn_play, self.btn_back, self.btn_fwd, self.btn_prev, self.btn_next,
                     ft.Container(self.slider, expand=True),
                     self.lbl_time, self.dd_rate, self.btn_resync, self.btn_layout,
-                ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER, wrap=True),
+                ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ], spacing=8, expand=True),
             padding=14, expand=True,
         )
