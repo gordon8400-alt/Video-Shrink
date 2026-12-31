@@ -66,6 +66,9 @@ def make_fake_data():
     json.dump(inv, open(wd / 'analysis' / 'inventory_2026-01-01_100000.json', 'w',
                         encoding='utf-8'), ensure_ascii=False)
     json.dump(state, open(wd / 'state.json', 'w', encoding='utf-8'), ensure_ascii=False)
+    (out / 'out').mkdir(exist_ok=True)
+    for it in items:                       # фиктивные сжатые файлы на диске
+        Path(f'{out}/out/{it["name"]}').touch()
     return inv
 
 
@@ -188,6 +191,36 @@ def main():
     fails += not step('diag messages', lambda: (app.tab_diag.on_message('diag_text', 'отчёт'),
                                                 app.tab_diag.on_message('diag_done', ())))
     fails += not step('startup status', lambda: app._startup_status())
+
+    def sort_items():
+        from videoshrink.ui.tab_report import SORTS
+        rows = [dict(name='b.mp4', size=10), dict(name='a.mov', size=900),
+                dict(name='c.avi', size=100)]
+        app.tab_report._sort_items(rows)          # имя А-Я
+        assert [r['name'] for r in rows] == ['a.mov', 'b.mp4', 'c.avi']
+        app.tab_report._sort_items(rows, type('DD', (), {'value': SORTS[2]})())
+        assert [r['name'] for r in rows] == ['a.mov', 'c.avi', 'b.mp4']
+        app.tab_report._sort_items(rows, type('DD', (), {'value': SORTS[3]})())
+        assert [r['name'] for r in rows] == ['b.mp4', 'c.avi', 'a.mov']
+    fails += not step('sorting name/size', sort_items)
+
+    def select_all():
+        app.tab_report.mode = 'result'
+        app.tab_report.rebuild()
+        app.tab_report.select_all_replace()
+        n_done = sum(1 for r in app.tab_report._rows
+                     if r['status'] == 'done' and __import__('os').path.exists(r['out']))
+        assert len(app.tab_report._replace_sel) == n_done
+        assert not app.tab_report.btn_replace.disabled
+        app.tab_report.clear_replace_sel()
+        assert not app.tab_report._replace_sel
+        assert app.tab_report.btn_replace.disabled
+    fails += not step('select all / clear selection', select_all)
+
+    def replace_list_unpack():
+        d('replace_list', [], ('ff', 'fp'))       # пустой список — не должно падать
+        d('replace_list', [dict(src='x', out='y', src_size=1)], ('ff', 'fp'))
+    fails += not step('replace_list unpack (баг №5)', replace_list_unpack)
 
     def nav_switch():
         app.show_tab(1)

@@ -125,7 +125,13 @@ def parse_probe(raw, path):
         mtime = os.path.getmtime(path)
     except OSError:
         mtime = 0
+    try:
+        # на Windows st_ctime — это время СОЗДАНИЯ файла; на других ОС не используется
+        ctime = os.stat(path).st_ctime if os.name == 'nt' else mtime
+    except OSError:
+        ctime = mtime
     return dict(path=str(path), name=os.path.basename(str(path)),
+                ctime=ctime,
                 folder=os.path.dirname(str(path)),
                 size=size, mtime=mtime, sig=f"{size}:{int(mtime)}", dur=dur,
                 codec=vs.get("codec_name") or "?", v_index=vi, w=w, h=h, dw=dw, dh=dh,
@@ -493,6 +499,9 @@ def encode_one(it, target, st, tools, cancel, state, slock, msg, procs, idx, tot
             os.utime(target, (it['mtime'], it['mtime']))
         except OSError:
             pass
+        # дата создания оригинала (Windows «Дата создания»): ffmpeg её не переносит
+        from .common import preserve_creation_time
+        preserve_creation_time(it['path'], target)
         finish('done', '', out_size)
     except Exception as e:
         try:

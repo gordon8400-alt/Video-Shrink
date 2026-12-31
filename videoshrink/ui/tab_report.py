@@ -27,6 +27,7 @@ STATUS_COLORS = {
     'pending': ft.Colors.AMBER_200, 'replaced': ft.Colors.PURPLE_200,
 }
 CATS = ['Все', 'В сжатие', 'Пропуск', '4K', '2K', 'FullHD', 'HD', 'SD']
+SORTS = ['По имени (А-Я)', 'По имени (Я-А)', 'По размеру (убыв.)', 'По размеру (возр.)']
 ROW_LIMIT = 300   # Column не виртуализирован — ограничиваем количество строк
 
 
@@ -183,6 +184,9 @@ class TabReport:
         self.dd_filter = ft.Dropdown(
             value='Все', options=[ft.DropdownOption(c) for c in CATS],
             label='Фильтр', width=170, on_select=lambda e: self._fill_scan_list())
+        self.dd_sort = ft.Dropdown(
+            value=SORTS[0], options=[ft.DropdownOption(c) for c in SORTS],
+            label='Сортировка', width=210, on_select=lambda e: self._fill_scan_list())
         self.tf_search = ft.TextField(label='Поиск по имени', width=220,
                                       on_change=lambda e: self._fill_scan_list())
         self.lbl_sel = ft.Text('', size=12, color=ft.Colors.AMBER_200)
@@ -193,8 +197,8 @@ class TabReport:
         self.scan_list = ft.Column([], scroll=ft.ScrollMode.AUTO, expand=True, spacing=4)
         body_col = ft.Column([
             self._history_row(inv),
-            ft.Row([self.dd_filter, self.tf_search, self.lbl_sel, btn_add_excl, btn_clear],
-                   spacing=10, wrap=True),
+            ft.Row([self.dd_filter, self.dd_sort, self.tf_search, self.lbl_sel,
+                    btn_add_excl, btn_clear], spacing=10, wrap=True),
             self.scan_list,
         ], spacing=8, expand=True)
         self.body.controls = [body_col]
@@ -230,6 +234,7 @@ class TabReport:
             if q and q not in it['name'].lower():
                 continue
             rows.append(it)
+        self._sort_items(rows)
         controls = []
         for it in rows:
             is_excl = (norm(it['path']) in excl
@@ -254,6 +259,28 @@ class TabReport:
             parts.append(f'Отмечено галочками: {n_mark}')
         parts.append(f'Исключений: {n_excl}')
         self.lbl_sel.value = ' · '.join(parts)
+
+    def _sort_items(self, rows, dd=None):
+        """Сортировка строк анализа (flat) и результата (dict с ключом 'item')."""
+        dd = dd or getattr(self, 'dd_sort', None)
+        val = dd.value if dd is not None else SORTS[0]
+
+        def name_of(x):
+            it = x.get('item', x)
+            return str(it.get('name', '')).lower()
+
+        def size_of(x):
+            it = x.get('item', x)
+            return it.get('size', 0) or 0
+
+        if val == SORTS[1]:
+            rows.sort(key=name_of, reverse=True)
+        elif val == SORTS[2]:
+            rows.sort(key=size_of, reverse=True)
+        elif val == SORTS[3]:
+            rows.sort(key=size_of)
+        else:
+            rows.sort(key=name_of)
 
     def _scan_row(self, it, is_excl):
         status_color = (ft.Colors.RED_300 if it['action'] == 'skip'
@@ -433,8 +460,16 @@ class TabReport:
         self.btn_check_replace = ft.OutlinedButton('Проверить и отметить готовые',
                                                    icon=ft.Icons.CHECKLIST,
                                                    on_click=self.find_replaceable)
-        self.lbl_replace = ft.Text('Замена: отметьте галочками сжатые файлы и нажмите '
-                                   '«Проверить и отметить готовые».', size=12,
+        self.btn_sel_all = ft.OutlinedButton('Выбрать все', icon=ft.Icons.SELECT_ALL,
+                                             on_click=self.select_all_replace)
+        self.btn_sel_none = ft.OutlinedButton('Снять выбор', icon=ft.Icons.CLEAR_ALL,
+                                              on_click=self.clear_replace_sel)
+        self.dd_sort_r = ft.Dropdown(
+            value=SORTS[0], options=[ft.DropdownOption(c) for c in SORTS],
+            label='Сортировка', width=210,
+            on_select=lambda e: self._fill_result_list())
+        self.lbl_replace = ft.Text('Замена: «Выбрать все» → «Проверить и отметить готовые» '
+                                   '→ «Заменить…».', size=12,
                                    color=ft.Colors.with_opacity(0.7, ft.Colors.WHITE))
 
         self.result_list = ft.Column([], scroll=ft.ScrollMode.AUTO, expand=True, spacing=4)
@@ -446,7 +481,8 @@ class TabReport:
                 ft.Column([
                     ft.Text('Замена оригиналов', weight=ft.FontWeight.BOLD, size=13,
                             color=ft.Colors.RED_200),
-                    ft.Row([self.btn_check_replace, self.btn_replace, self.lbl_replace],
+                    ft.Row([self.btn_check_replace, self.btn_replace, self.btn_sel_all,
+                            self.btn_sel_none, self.dd_sort_r, self.lbl_replace],
                            spacing=10, wrap=True),
                 ], spacing=6),
                 bgcolor=ft.Colors.with_opacity(0.06, ft.Colors.RED),
@@ -457,14 +493,16 @@ class TabReport:
         ], spacing=10, expand=True)]
 
     def _fill_result_list(self):
-        controls = [self._result_row(r) for r in self._rows]
+        rows = list(self._rows)
+        self._sort_items(rows, getattr(self, 'dd_sort_r', None))
+        controls = [self._result_row(r) for r in rows]
         if not controls:
             controls = [ft.Text('Нет файлов в сжатии.', size=12,
                                 color=ft.Colors.with_opacity(0.5, ft.Colors.WHITE))]
         elif len(controls) > ROW_LIMIT:
             controls = controls[:ROW_LIMIT] + [ft.Text(
-                f'Показаны первые {ROW_LIMIT} из {len(self._rows)} файлов — '
-                'уточните фильтр или поиск.',
+                f'Показаны первые {ROW_LIMIT} из {len(rows)} файлов — '
+                'уточните сортировку или поиск.',
                 size=11, color=ft.Colors.with_opacity(0.55, ft.Colors.WHITE))]
         self.result_list.controls = controls
 
@@ -519,12 +557,29 @@ class TabReport:
             self._replace_sel.add(norm(r['out']))
         else:
             self._replace_sel.discard(norm(r['out']))
+        self._upd_replace_label()
+
+    def _upd_replace_label(self):
         n = len(self._replace_sel)
         self.lbl_replace.value = (f'Отмечено для замены: {n}' if n
-                                  else 'Замена: отметьте файлы или нажмите '
+                                  else 'Замена: «Выбрать все» или галочками, затем '
                                        '«Проверить и отметить готовые».')
         self.btn_replace.disabled = n == 0
         self.app.page.update()
+
+    def select_all_replace(self, e=None):
+        """Отметить все сжатые файлы, которые есть на диске."""
+        for r in self._rows:
+            if (r['status'] == 'done' and r['out']
+                    and os.path.exists(r['out'])):
+                self._replace_sel.add(norm(r['out']))
+        self._fill_result_list()
+        self._upd_replace_label()
+
+    def clear_replace_sel(self, e=None):
+        self._replace_sel.clear()
+        self._fill_result_list()
+        self._upd_replace_label()
 
     def find_replaceable(self, e=None):
         """Проверка: какие «Сжато»-пары реально готовы к замене."""
@@ -540,7 +595,7 @@ class TabReport:
         try:
             out_root = self.app.st['output']
             pairs = collect_replaceable(out_root, tools)
-            self.app.msg('replace_list', (pairs, tools))
+            self.app.msg('replace_list', pairs, tools)
         except Exception as ex:
             self.app.msg('fatal', f'Не удалось получить список: {ex}')
 
@@ -632,8 +687,15 @@ class TabReport:
             self.app.show_tab(1)
             return True
         if kind == 'replace_list':
+            if len(a) < 2 or not isinstance(a[1], tuple):
+                return True
             pairs, tools = a
             self._apply_replace_candidates(pairs, tools)
+            if not pairs:
+                self.app.info('Замена',
+                              'Готовых к замене пар не найдено.\n'
+                              'Нужны файлы со статусом «Сжато», у которых на диске есть '
+                              'и оригинал, и сжатая копия.')
             return True
         if kind == 'replace_summary':
             summ = a[0]

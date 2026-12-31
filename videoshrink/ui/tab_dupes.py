@@ -79,12 +79,7 @@ class TabDupes:
                     self.src_list,
                     ft.Row([self.btn_add, self.btn_del, self.btn_from_vs], spacing=8),
                 ]),
-                self._card('Настройки', [
-                    ft.Row([self.tf_out, self.btn_out], spacing=8),
-                    ft.Row([self.tf_samples, self.tf_thr, self.tf_ratio,
-                            self.tf_min, self.tf_jobs, self.ck_gpu],
-                           spacing=10, wrap=True),
-                ]),
+                self._build_settings_tile(),
                 ft.Row([self.btn_run, self.btn_stop, self.lbl_status], spacing=10,
                        vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 self._card('Найденные группы', [
@@ -99,6 +94,26 @@ class TabDupes:
             padding=14, expand=True,
         )
         self.from_settings(silent=True)
+        try:
+            self._settings_tile.expanded = not (self.src_paths and self.tf_out.value)
+        except Exception:
+            pass
+
+    def _build_settings_tile(self):
+        """Скрываемый блок настроек поиска дубликатов."""
+        return ft.ExpansionTile(
+            title=ft.Text('Настройки поиска', size=13,
+                          weight=ft.FontWeight.BOLD, color=ft.Colors.TEAL_200),
+            controls=[
+                ft.Column([
+                    ft.Row([self.tf_out, self.btn_out], spacing=8),
+                    ft.Row([self.tf_samples, self.tf_thr, self.tf_ratio,
+                            self.tf_min, self.tf_jobs, self.ck_gpu],
+                           spacing=10, wrap=True),
+                ], spacing=8),
+            ],
+            controls_padding=ft.Padding(left=8, right=8, bottom=8),
+        )
 
     def _card(self, title, controls, expand=False):
         col = ft.Column([ft.Text(title, weight=ft.FontWeight.BOLD, size=13,

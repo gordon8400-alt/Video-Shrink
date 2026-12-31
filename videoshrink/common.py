@@ -73,6 +73,53 @@ def open_in_shell(p):
         return False
 
 
+def set_win_creation_time(path, epoch_seconds):
+    """Windows: задать файлу время СОЗДАНИЯ (Explorer «Дата создания»).
+    ffmpeg этого не умеет — используется WinAPI через ctypes (без зависимостей).
+    На других ОС — тихий no-op."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        epoch = int(epoch_seconds)
+        if epoch <= 0:
+            return False
+        # FILETIME = интервалы по 100 нс с 1601-01-01 UTC
+        ft64 = (epoch + 11644473600) * 10_000_000
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        GENERIC_WRITE = 0x40000000
+        FILE_SHARE_READ = 1
+        OPEN_EXISTING = 3
+        INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+        class _FT(ctypes.Structure):
+            _fields_ = [("dwLow", wintypes.DWORD), ("dwHigh", wintypes.DWORD)]
+
+        h = kernel32.CreateFileW(str(path), GENERIC_WRITE, FILE_SHARE_READ, None,
+                                 OPEN_EXISTING, 0, None)
+        if h == INVALID_HANDLE_VALUE or h is None:
+            return False
+        try:
+            ft = _FT(ft64 & 0xFFFFFFFF, (ft64 >> 32) & 0xFFFFFFFF)
+            # меняем только время создания (mtime уже выставлен os.utime)
+            return bool(kernel32.SetFileTime(h, ctypes.byref(ft), None, None))
+        finally:
+            kernel32.CloseHandle(h)
+    except Exception:
+        return False
+
+
+def preserve_creation_time(src, dst):
+    """Задать dst время создания файла src (Windows)."""
+    try:
+        return set_win_creation_time(dst, os.stat(str(src)).st_ctime)
+    except Exception:
+        return False
+
+
 def human(n):
     if not n:
         return "?"
