@@ -225,6 +225,7 @@ class TabDupes:
     def _show_groups(self, groups, items):
         self.groups = groups
         self._last_items = items
+        prev_keep = dict(getattr(self, '_keep', {}))
         self._keep = {}
         self._del = {}
         self._members = {}
@@ -233,8 +234,13 @@ class TabDupes:
             members = sorted([items[i] for i in idxs], key=quality_score, reverse=True)
             gid = f'{kind}{gi}'
             self._members[gid] = [m['path'] for m in members]
-            self._keep[gid] = members[0]['path']
-            self._del[gid] = {m['path'] for m in members[1:]}
+            # не сбрасывать выбор пользователя при перерисовке
+            pk = prev_keep.get(gid)
+            if pk in self._members[gid]:
+                self._keep[gid] = pk
+            else:
+                self._keep[gid] = members[0]['path']
+            self._del[gid] = {m['path'] for m in members if m['path'] != self._keep[gid]}
             waste = sum(m['size'] for m in members) - members[0]['size']
             rows = [ft.Text(f'{kind} #{gi + 1} — {len(members)} файла(ов), '
                             f'освободится ≈ {human(waste)}',
@@ -244,7 +250,7 @@ class TabDupes:
                 rec = ' (рекомендуем оставить)' if j == 0 else ''
                 inner.append(self._member_row(m, rec))
             rg = ft.RadioGroup(content=ft.Column(inner, spacing=4),
-                               value=members[0]['path'],
+                               value=self._keep[gid],
                                on_change=lambda e, g=gid: self._on_keep(g, e.control.value))
             rows.append(rg)
             self._group_rows.append(ft.Container(

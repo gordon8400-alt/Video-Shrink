@@ -11,7 +11,7 @@ import flet as ft
 
 from ..common import human, norm, resolve_tools
 from ..core import (scan_worker, encode_worker, nvenc_selftest, gpu_driver_version,
-                    decide)
+                    decide, save_analysis_history)
 
 
 class TabCompress:
@@ -329,6 +329,8 @@ class TabCompress:
                 wd.mkdir(parents=True, exist_ok=True)
                 (wd / 'inventory.json').write_text(
                     json.dumps(inv, ensure_ascii=False), encoding='utf-8')
+                if save_analysis_history(st['output'], inv):
+                    self.app.msg('log', 'Анализ сохранён в историю (вкладка «Отчёты»).')
             except Exception as ex:
                 self.app.msg('log', 'Не удалось сохранить inventory.json: ' + str(ex))
             enc = [i for i in inv['items'] if i['action'] == 'encode']
@@ -397,6 +399,7 @@ class TabCompress:
                     wd.mkdir(parents=True, exist_ok=True)
                     (wd / 'inventory.json').write_text(
                         json.dumps(self.app.inv, ensure_ascii=False), encoding='utf-8')
+                    save_analysis_history(st['output'], self.app.inv)
             for it in self.app.inv['items']:               # пересчёт решений под текущие настройки
                 it['action'], it['reason'] = decide(it, st)
             self.app.msg('phase', 'Сжатие… Можно идти пить чай.')

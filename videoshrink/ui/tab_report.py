@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """
 Вкладка «Отчёты» — отчёт анализа и отчёт результата прямо в приложении
-(без браузера), плюс замена оригиналов перекодированными файлами.
+(без браузера): списки файлов, просмотр видео в окне, исключения галочками,
+история анализов, замена оригиналов перекодированными файлами.
 """
 import os
 import json
@@ -9,9 +10,11 @@ import threading
 from pathlib import Path
 
 import flet as ft
+import flet_video
 
-from ..common import human, dur_str, norm, open_in_shell
-from ..core import est_factor, result_summary, load_state
+from ..common import human, dur_str, norm, open_in_shell, resolve_tools
+from ..core import (est_factor, result_summary, load_state,
+                    list_analysis_history, load_analysis_file, delete_analysis_file)
 from ..replace import collect_replaceable, replace_originals
 
 STATUS_LABELS = {
@@ -29,10 +32,8 @@ CATS = ['Все', 'В сжатие', 'Пропуск', '4K', '2K', 'FullHD', 'HD
 class TabReport:
     def __init__(self, app):
         self.app = app
-        self.fp_file = ft.FilePicker()
         self._rows = []            # строки результата
         self._replace_sel = set()  # пути на замену
-        self._replace_verified = {}
 
         # ---------- режим ----------
         self.mode = 'scan'
@@ -78,8 +79,68 @@ class TabReport:
             self._rebuild_result()
         self.app.page.update()
 
+    # ================= история анализов =================
+    def _history_row(self, inv):
+        """Строка с выпадающим списком сохранённых анализов."""
+        files = list_analysis_history(self.app.st.get('output') or '')
+        opts = [ft.DropdownOption(f) for f in files]
+        self.dd_history = ft.Dropdown(
+            label='История анализов', expand=True,
+            options=opts,
+            value=(opts[0].key if opts else None),
+            on_select=lambda e: None,
+        )
+        btn_load = ft.OutlinedButton('Загрузить выбранный', icon=ft.Icons.FOLDER_OPEN,
+                                     on_click=self.load_history,
+                                     disabled=not opts)
+        btn_del = ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip='Удалить выбранный анализ',
+                                on_click=self.delete_history, disabled=not opts)
+        cur = inv.get('ts', '') if inv else ''
+        return ft.Container(
+            ft.Row([
+                ft.Icon(ft.Icons.HISTORY, size=16, color=ft.Colors.TEAL_200),
+                self.dd_history,
+                btn_load, btn_del,
+                ft.Text(f'Текущий: {cur}' if cur else '', size=11,
+                        color=ft.Colors.with_opacity(0.55, ft.Colors.WHITE)),
+            ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            bgcolor=ft.Colors.with_opacity(0.05, ft.Colors.TEAL),
+            border_radius=8, padding=8,
+        )
+
+    def load_history(self, e=None):
+        fn = getattr(self.dd_history, 'value', None)
+        if not fn:
+            return
+        try:
+            inv = load_analysis_file(self.app.st.get('output') or '', fn)
+            self.app.inv = inv
+            self.mode = 'scan'
+            self.seg_mode.selected = {'scan'}
+            self.rebuild()
+            self.app.show_snack(f'Загружен анализ: {fn}')
+        except Exception as ex:
+            self.app.error('История', f'Не удалось загрузить анализ: {ex}')
+
+    def delete_history(self, e=None):
+        fn = getattr(self.dd_history, 'value', None)
+        if not fn:
+            return
+
+        def do_del():
+            try:
+                delete_analysis_file(self.app.st.get('output') or '', fn)
+                self.app.show_snack(f'Удалён анализ: {fn}')
+                self.rebuild()
+            except Exception as ex:
+                self.app.error('История', f'Не удалось удалить: {ex}')
+        self.app.confirm('Удаление анализа',
+                         f'Удалить сохранённый анализ?\n{fn}\n\n'
+                         '(state.json и сжатые файлы не трогаются)',
+                         do_del, yes_label='Удалить')
+
     # ---------- отчёт анализа ----------
-    def _rebuild_scan(self):
+    def _load_inv(self):
         inv = self.app.inv
         if not inv:
             wd = self.app.workdir()
@@ -88,6 +149,10 @@ class TabReport:
                 self.app.inv = inv
             except Exception:
                 inv = None
+        return inv
+
+    def _rebuild_scan(self):
+        inv = self._load_inv()
         self.summary_box.controls = []
         if not inv:
             self.body.controls = [ft.Text('Пока нет данных. Запустите анализ на вкладке «Сжатие».',
@@ -109,26 +174,27 @@ class TabReport:
                        ft.Colors.AMBER_200),
             self._stat('Ожидаемая экономия', f'≈ {human(sz_enc - est_new)}', ft.Colors.TEAL_200),
             self._stat('Время сжатия', f'≈ {hours:.1f} ч', ft.Colors.PURPLE_200),
-        ]
-        self.summary_box.controls.append(
             self._stat('Ошибки чтения', str(len(inv['errors'])),
-                       ft.Colors.RED_300 if inv['errors'] else ft.Colors.GREY_400))
+                       ft.Colors.RED_300 if inv['errors'] else ft.Colors.GREY_400),
+        ]
 
         self.dd_filter = ft.Dropdown(
             value='Все', options=[ft.DropdownOption(c) for c in CATS],
-            label='Фильтр', width=160, on_select=lambda e: self._fill_scan_list())
-        self.tf_search = ft.TextField(label='Поиск по имени', width=240, expand=True,
-                                      on_select=lambda e: self._fill_scan_list())
+            label='Фильтр', width=170, on_select=lambda e: self._fill_scan_list())
+        self.tf_search = ft.TextField(label='Поиск по имени', width=220, expand=True,
+                                      on_change=lambda e: self._fill_scan_list())
         self.lbl_sel = ft.Text('', size=12, color=ft.Colors.AMBER_200)
         btn_clear = ft.OutlinedButton('Сбросить исключения', icon=ft.Icons.CLEAR_ALL,
                                       on_click=self.clear_exclusions)
         body_col = ft.Column([
-            ft.Row([self.dd_filter, self.tf_search, self.lbl_sel, btn_clear], spacing=10),
+            self._history_row(inv),
+            ft.Row([self.dd_filter, self.tf_search, self.lbl_sel, btn_clear], spacing=10,
+                   wrap=True),
             ft.Container(ft.ListView([], expand=True, spacing=4, padding=2),
                          expand=True),
         ], spacing=8, expand=True)
         self.body.controls = [body_col]
-        self.scan_list = body_col.controls[1].content
+        self.scan_list = body_col.controls[2].content
         self._fill_scan_list()
 
     def _stat(self, label, value, color):
@@ -143,7 +209,7 @@ class TabReport:
 
     def _fill_scan_list(self):
         inv = self.app.inv
-        if not inv:
+        if not inv or not hasattr(self, 'scan_list'):
             return
         flt = self.dd_filter.value if hasattr(self, 'dd_filter') else 'Все'
         q = (self.tf_search.value or '').lower() if hasattr(self, 'tf_search') else ''
@@ -163,6 +229,9 @@ class TabReport:
         for it in rows:
             is_excl = norm(it['path']) in excl
             controls.append(self._scan_row(it, is_excl))
+        if not controls:
+            controls = [ft.Text('Ничего не найдено по фильтру.', size=12,
+                                color=ft.Colors.with_opacity(0.5, ft.Colors.WHITE))]
         self.scan_list.controls = controls
         n_excl = len(self.app.st.get('exclusions') or [])
         self.lbl_sel.value = f'Исключений: {n_excl}'
@@ -176,7 +245,7 @@ class TabReport:
                 f"{it['bitrate'] // 1000} кбит/с · {str(it['creation'])[:10]}")
         reason = '' if it['action'] == 'encode' else f" · {it['reason']}"
         hdr = ' · HDR' if it['hdr'] else ''
-        cb = ft.Checkbox(value=is_excl, tooltip='Исключить из сжатия',
+        cb = ft.Checkbox(value=is_excl, tooltip='Исключить из сжатия (галочка = не сжимать)',
                          on_change=lambda e, it_=it: self.toggle_exclusion(it_, e.control.value))
         return ft.Container(
             ft.Row([
@@ -193,7 +262,10 @@ class TabReport:
                     ft.Text(meta + hdr, size=11,
                             color=ft.Colors.with_opacity(0.6, ft.Colors.WHITE), selectable=True),
                 ], spacing=2, expand=True),
-                ft.IconButton(ft.Icons.PLAY_ARROW, tooltip='Открыть в плеере',
+                ft.IconButton(ft.Icons.PLAY_CIRCLE_OUTLINE, tooltip='Просмотр в приложении',
+                              icon_size=20, icon_color=ft.Colors.TEAL_200,
+                              on_click=lambda e, p=it['path']: self.preview_file(p, it['name'])),
+                ft.IconButton(ft.Icons.PLAY_ARROW, tooltip='Открыть в системном плеере (VLC/MPC-HC)',
                               icon_size=18, on_click=lambda e, p=it['path']: open_in_shell(p)),
                 ft.IconButton(ft.Icons.FOLDER_OPEN, tooltip='Открыть папку',
                               icon_size=18,
@@ -221,27 +293,68 @@ class TabReport:
         self.app.msg('excl_changed')
         self.app.page.update()
 
+    # ---------- просмотр видео в приложении ----------
+    def preview_file(self, path, name, note=''):
+        """Диалог с видеоплеером прямо в приложении."""
+        if not path or not os.path.exists(path):
+            self.app.info('Просмотр', 'Файл не найден на диске.')
+            return
+
+        async def _do():
+            v = flet_video.Video(
+                playlist=[flet_video.VideoMedia(resource=str(path))],
+                fit=ft.BoxFit.CONTAIN, fill_color=ft.Colors.BLACK,
+                controls=flet_video.MaterialDesktopVideoControls(),
+                expand=True, height=430,
+            )
+            meta = []
+            try:
+                tools = resolve_tools(self.app.st)
+                from ..core import probe_file, parse_probe
+                it = parse_probe(probe_file(tools[1], path), path)
+                if it:
+                    meta.append(f"{it['category']} {it['dw']}×{it['dh']} · "
+                                f"{it['codec'].upper()} · {human(it['size'])} · "
+                                f"{dur_str(it['dur'])}")
+            except Exception:
+                pass
+            dlg = ft.AlertDialog(
+                modal=False,
+                title=ft.Text(name[:70], size=15, weight=ft.FontWeight.BOLD),
+                content=ft.Container(
+                    ft.Column([
+                        v,
+                        ft.Text(' · '.join(meta) + (f' · {note}' if note else ''),
+                                size=11, color=ft.Colors.with_opacity(0.6, ft.Colors.WHITE),
+                                selectable=True),
+                    ], spacing=6, tight=True),
+                    width=860,
+                ),
+                actions=[ft.FilledButton('Закрыть', on_click=lambda e: self.app.page.pop_dialog())],
+            )
+            self.app.page.show_dialog(dlg)
+        self.app.page.run_task(_do)
+
     # ---------- отчёт результата ----------
     def _rebuild_result(self):
         self.summary_box.controls = []
-        inv = self.app.inv
+        inv = self._load_inv()
         if not inv:
             self.body.controls = [ft.Text('Сначала запустите анализ и сжатие.',
                                           color=ft.Colors.with_opacity(0.6, ft.Colors.WHITE))]
             return
         st = self.app.st
-        wd = self.app.workdir()
         state = load_state(st['output'])
         summ = result_summary(inv, st, state)
         self.app.result = summ
         self._rows = summ['rows']
         self._replace_sel = set()
-        self._replace_verified = {}
 
         self.summary_box.controls = [
             self._stat('Сжато успешно', str(summ['counts'].get('done', 0)), ft.Colors.GREEN_300),
             self._stat('Оставлен оригинал', str(summ['counts'].get('kept_original', 0)),
                        ft.Colors.BLUE_200),
+            self._stat('Заменено', str(summ['counts'].get('replaced', 0)), ft.Colors.PURPLE_200),
             self._stat('Ошибки', str(summ['counts'].get('error', 0)),
                        ft.Colors.RED_300 if summ['counts'].get('error') else ft.Colors.GREY_400),
             self._stat('Было', human(summ['before']), ft.Colors.WHITE),
@@ -255,7 +368,7 @@ class TabReport:
         for root, (n, b, a) in sorted(summ['per_root'].items()):
             sv = b - a
             tbl_rows.append(ft.DataRow(cells=[
-                ft.DataCell(ft.Text(str(root), size=11, expand=True)),
+                ft.DataCell(ft.Text(str(root), size=11)),
                 ft.DataCell(ft.Text(str(n), size=11)),
                 ft.DataCell(ft.Text(human(b), size=11)),
                 ft.DataCell(ft.Text(human(a), size=11)),
@@ -277,11 +390,11 @@ class TabReport:
             icon=ft.Icons.SWAP_HORIZONTAL_CIRCLE, on_click=self.replace_clicked,
             style=ft.ButtonStyle(bgcolor={ft.ControlState.DEFAULT: ft.Colors.RED_700}),
             disabled=True)
-        self.btn_check_replace = ft.OutlinedButton('Найти готовые к замене',
+        self.btn_check_replace = ft.OutlinedButton('Проверить и отметить готовые',
                                                    icon=ft.Icons.CHECKLIST,
                                                    on_click=self.find_replaceable)
-        self.lbl_replace = ft.Text('Замена: отметьте сжатые файлы со статусом «Сжато» и нажмите '
-                                   '«Найти готовые к замене».', size=12,
+        self.lbl_replace = ft.Text('Замена: отметьте галочками сжатые файлы и нажмите '
+                                   '«Проверить и отметить готовые».', size=12,
                                    color=ft.Colors.with_opacity(0.7, ft.Colors.WHITE))
 
         self.result_list = ft.ListView([], expand=True, spacing=4, padding=2)
@@ -302,14 +415,13 @@ class TabReport:
             ),
             self.result_list,
         ], spacing=10, expand=True)]
-        self.app.page.update()
 
     def _fill_result_list(self):
-        controls = []
-        for r in self._rows:
-            controls.append(self._result_row(r))
+        controls = [self._result_row(r) for r in self._rows]
+        if not controls:
+            controls = [ft.Text('Нет файлов в сжатии.', size=12,
+                                color=ft.Colors.with_opacity(0.5, ft.Colors.WHITE))]
         self.result_list.controls = controls
-        self.app.page.update()
 
     def _result_row(self, r):
         it = r['item']
@@ -319,7 +431,9 @@ class TabReport:
         if r['status'] == 'done' and it['size']:
             delta = f" · −{(it['size'] - r['out_size']) / it['size'] * 100:.0f}%"
         meta = (f"{it['category']} {it['dw']}×{it['dh']} · {it['codec'].upper()} · "
-                f"{human(it['size'])} · {dur_str(it['dur'])}")
+                f"{human(it['size'])}" +
+                (f" → {human(r['out_size'])}" if r['status'] == 'done' else ''))
+        out_exists = r['out'] and os.path.exists(r['out'])
         row_ctl = ft.Row([
             ft.Column([
                 ft.Row([
@@ -331,14 +445,24 @@ class TabReport:
                 ft.Text(meta, size=11, color=ft.Colors.with_opacity(0.6, ft.Colors.WHITE),
                         selectable=True),
             ], spacing=2, expand=True),
-            ft.IconButton(ft.Icons.PLAY_ARROW, tooltip='Открыть оригинал в плеере',
+            ft.IconButton(ft.Icons.PLAY_CIRCLE_OUTLINE,
+                          tooltip='Просмотр оригинала в приложении',
+                          icon_size=20, icon_color=ft.Colors.TEAL_200,
+                          on_click=lambda e, p=it['path']: self.preview_file(p, it['name'])),
+            ft.IconButton(ft.Icons.MOVIE,
+                          tooltip='Просмотр сжатого файла в приложении' if out_exists
+                          else 'Сжатый файл не найден',
+                          icon_size=20,
+                          icon_color=ft.Colors.GREEN_200 if out_exists else ft.Colors.GREY_500,
+                          on_click=lambda e, p=r['out']: self.preview_file(p, it['name'],
+                                                                           note='сжатый файл')
+                          if out_exists else None),
+            ft.IconButton(ft.Icons.PLAY_ARROW, tooltip='Открыть оригинал в системном плеере',
                           icon_size=18, on_click=lambda e, p=it['path']: open_in_shell(p)),
-            ft.IconButton(ft.Icons.MOVIE, tooltip='Открыть сжатый файл в плеере',
-                          icon_size=18,
-                          on_click=lambda e, p=r['out']: open_in_shell(p) if p and os.path.exists(p) else None),
         ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)
-        if r['status'] == 'done' and r['out'] and os.path.exists(r['out']):
+        if r['status'] == 'done' and out_exists:
             cb = ft.Checkbox(tooltip='Отметить для замены оригинала',
+                             value=norm(r['out']) in self._replace_sel,
                              on_change=lambda e, r_=r: self.toggle_replace(r_, e.control.value))
             row_ctl.controls.insert(0, cb)
         return ft.Container(row_ctl,
@@ -360,7 +484,6 @@ class TabReport:
     def find_replaceable(self, e=None):
         """Проверка: какие «Сжато»-пары реально готовы к замене."""
         try:
-            from ..common import resolve_tools
             tools = resolve_tools(self.app.st)
         except Exception as ex:
             self.app.error('ffmpeg', str(ex))
@@ -425,7 +548,6 @@ class TabReport:
         if not records:
             return
         try:
-            from ..common import resolve_tools
             tools = resolve_tools(self.app.st)
         except Exception as ex:
             self.app.error('ffmpeg', str(ex))
@@ -452,7 +574,15 @@ class TabReport:
 
     # ================= сообщения =================
     def on_message(self, kind, a):
-        if kind in ('report_scan', 'report_result'):
+        if kind == 'report_scan':
+            self.mode = 'scan'
+            self.seg_mode.selected = {'scan'}
+            self.rebuild()
+            self.app.tabs.selected_index = 1
+            return True
+        if kind == 'report_result':
+            self.mode = 'result'
+            self.seg_mode.selected = {'result'}
             self.rebuild()
             self.app.tabs.selected_index = 1
             return True

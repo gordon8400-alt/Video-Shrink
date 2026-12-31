@@ -1,5 +1,6 @@
 @echo off
-chcp 65001 >nul
+rem VideoShrink Suite launcher (ASCII only, CRLF required)
+setlocal
 cd /d "%~dp0"
 
 where pythonw >nul 2>nul
@@ -15,11 +16,11 @@ if %errorlevel%==0 (
 )
 
 echo.
-echo Python не найден. Установите его командой:
+echo Python not found. Install it with:
 echo     winget install -e --id Python.Python.3.14
-echo или с https://www.python.org/downloads/ (галочка "Add python.exe to PATH").
+echo or from https://www.python.org/downloads/ (check "Add python.exe to PATH").
 echo.
-echo После установки Python выполните:
+echo Then install the libraries:
 echo     pip install -r "%~dp0requirements.txt"
 echo.
 pause

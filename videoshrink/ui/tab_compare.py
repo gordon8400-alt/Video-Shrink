@@ -34,6 +34,7 @@ class TabCompare:
         self.leader = 'a'
         self._guard_until = 0.0
         self._last_follow = 0.0
+        self._src_dims = {'dw': 0, 'dh': 0}
         self.fps = 30.0
         self.dur_a = 0.0
         self.dur_b = 0.0
@@ -66,6 +67,9 @@ class TabCompare:
         self.panes_row = ft.Row([self._pane('ДО (оригинал)', self.video_a, 'a'),
                                  self._pane('ПОСЛЕ (сжатый)', self.video_b, 'b')],
                                 spacing=10, expand=True)
+        # раскладка: 'auto' | 'row' (вертикальные — рядом) | 'column' (широкие — друг под другом)
+        self.layout_mode = 'auto'
+        self.media_area = ft.Container(content=self.panes_row, expand=True)
 
         self.btn_play = ft.IconButton(ft.Icons.PLAY_CIRCLE, tooltip='Пуск/пауза оба',
                                       icon_size=32, on_click=self.toggle_play)
@@ -88,17 +92,19 @@ class TabCompare:
             on_select=self.on_rate)
         self.btn_resync = ft.OutlinedButton('Синхронизировать', icon=ft.Icons.SYNC,
                                             on_click=self.resync)
+        self.btn_layout = ft.OutlinedButton('Раскладка: авто', icon=ft.Icons.GRID_VIEW,
+                                            on_click=self.toggle_layout)
 
         self.view = ft.Container(
             ft.Column([
                 ft.Row([self.dd_pairs, self.btn_refresh, self.btn_manual], spacing=10),
                 self.lbl_info,
-                self.panes_row,
+                self.media_area,
                 ft.Row([
                     self.btn_play, self.btn_back, self.btn_fwd, self.btn_prev, self.btn_next,
                     ft.Container(self.slider, expand=True),
-                    self.lbl_time, self.dd_rate, self.btn_resync,
-                ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    self.lbl_time, self.dd_rate, self.btn_resync, self.btn_layout,
+                ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER, wrap=True),
             ], spacing=8, expand=True),
             padding=14, expand=True,
         )
@@ -110,7 +116,7 @@ class TabCompare:
         lbl = ft.Text('', size=11, color=ft.Colors.with_opacity(0.6, ft.Colors.WHITE),
                       selectable=True)
         self._metas[tag] = lbl
-        return ft.Container(
+        pane = ft.Container(
             ft.Column([
                 ft.Text(title, size=12, weight=ft.FontWeight.BOLD, color=ft.Colors.TEAL_200),
                 video,
@@ -119,6 +125,11 @@ class TabCompare:
             bgcolor=ft.Colors.with_opacity(0.06, ft.Colors.TEAL),
             border_radius=10, padding=8, expand=True,
         )
+        if tag == 'a':
+            self._pane_a = pane
+        else:
+            self._pane_b = pane
+        return pane
 
     # ================= список пар =================
     def refresh(self, e=None):
@@ -176,6 +187,7 @@ class TabCompare:
         self.leader = 'a'
         self._guard_until = 0.0
         self.dur_a = self.dur_b = 0.0
+        self._src_dims = {'dw': 0, 'dh': 0}
         self.slider.value = 0
         self.lbl_time.value = '00:00 / 00:00'
         name = os.path.basename(src)
@@ -198,8 +210,49 @@ class TabCompare:
             it = parse_probe(raw, src)
             if it and it.get('fps'):
                 self.fps = max(5.0, float(it['fps']))
+            if it:
+                # как в старом скрипте: широкое видео — друг под другом,
+                # вертикальное/квадратное — рядом
+                self.app.msg('compare_layout', it.get('dw') or 0, it.get('dh') or 0)
         except Exception:
             pass
+
+    # ================= раскладка =================
+    def _build_layout(self, stacked):
+        """stacked=True — видео друг под другом (широкоформатные);
+        False — рядом (вертикальные)."""
+        h = 300 if stacked else 420
+        try:
+            self.video_a.height = h
+            self.video_b.height = h
+        except Exception:
+            pass
+        self.panes_row.controls.clear()
+        if stacked:
+            area = ft.Column([self._pane_a, self._pane_b], spacing=10, expand=True)
+        else:
+            area = ft.Row([self._pane_a, self._pane_b], spacing=10, expand=True)
+        self.media_area.content = area
+
+    def _apply_layout(self, dw, dh):
+        if self.layout_mode == 'row':
+            stacked = False
+        elif self.layout_mode == 'column':
+            stacked = True
+        else:
+            stacked = (dw or 0) >= (dh or 1)
+        self._build_layout(stacked)
+        self.app.page.update()
+
+    def toggle_layout(self, e=None):
+        order = ['auto', 'row', 'column']
+        nxt = order[(order.index(self.layout_mode) + 1) % 3]
+        self.layout_mode = nxt
+        names = {'auto': 'авто', 'row': 'рядом', 'column': 'друг под другом'}
+        self.btn_layout.text = f'Раскладка: {names[nxt]}'
+        dw = self._src_dims.get('dw', 0)
+        dh = self._src_dims.get('dh', 0)
+        self._apply_layout(dw, dh)
 
     # ================= синхронизация =================
     def _guarded(self):

@@ -328,6 +328,47 @@ def state_path(out_root):
     return Path(out_root) / '_video_shrink' / 'state.json'
 
 
+# ============================ ИСТОРИЯ АНАЛИЗА ============================
+
+def save_analysis_history(out_root, inv):
+    """Сохраняет анализ в <out>/_video_shrink/analysis/inventory_<дата>.json."""
+    try:
+        d = Path(out_root) / '_video_shrink' / 'analysis'
+        d.mkdir(parents=True, exist_ok=True)
+        ts = (inv.get('ts') or datetime.now().isoformat(timespec='seconds')) \
+            .replace(':', '-').replace('T', '_')
+        (d / f'inventory_{ts}.json').write_text(
+            json.dumps(inv, ensure_ascii=False), encoding='utf-8')
+        return True
+    except Exception:
+        return False
+
+
+def list_analysis_history(out_root):
+    """Список сохранённых анализов: [(имя_файла, ts), ...] — новые сверху."""
+    try:
+        d = Path(out_root) / '_video_shrink' / 'analysis'
+        out = []
+        for f in sorted(d.glob('inventory_*.json'), reverse=True):
+            out.append(f.name)
+        return out
+    except Exception:
+        return []
+
+
+def load_analysis_file(out_root, filename):
+    p = Path(out_root) / '_video_shrink' / 'analysis' / filename
+    return json.loads(p.read_text(encoding='utf-8'))
+
+
+def delete_analysis_file(out_root, filename):
+    p = Path(out_root) / '_video_shrink' / 'analysis' / filename
+    if p.exists() and p.parent == Path(out_root) / '_video_shrink' / 'analysis':
+        p.unlink()
+        return True
+    return False
+
+
 def load_state(out_root):
     try:
         return json.loads(state_path(out_root).read_text(encoding='utf-8'))

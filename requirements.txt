@@ -1,2 +1,2 @@
-flet>=1.2.3
-flet-video>=1.2.3
+flet==1.2.3
+flet-video==1.2.3

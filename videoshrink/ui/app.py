@@ -19,6 +19,10 @@ from .tab_diag import TabDiag
 
 LOG_MAX_ROWS = 400
 
+STATUS_RU = {'done': 'сжато', 'kept_original': 'оставлено как есть',
+             'error': 'ошибок', 'pending': 'не сжато', 'replaced': 'заменено',
+             'excluded': 'исключено'}
+
 
 class App:
     def __init__(self, page: ft.Page):
@@ -106,6 +110,38 @@ class App:
         page.add(tabs, footer)
         self.tabs = tabs
         page.run_task(self._poll_loop)
+        page.run_thread(self._startup_status)
+
+    def _startup_status(self):
+        """При запуске: показать, что осталось с прошлого прогона."""
+        try:
+            out = self.st.get('output') or ''
+            if not out:
+                return
+            import json as _json
+            from pathlib import Path as _Path
+            sp = _Path(out) / '_video_shrink' / 'state.json'
+            if not sp.exists():
+                return
+            state = _json.loads(sp.read_text(encoding='utf-8'))
+            counts = {}
+            for rec in state.get('files', {}).values():
+                s = rec.get('status', '?')
+                counts[s] = counts.get(s, 0) + 1
+            ip = _Path(out) / '_video_shrink' / 'inventory.json'
+            n_inv = 0
+            if ip.exists():
+                try:
+                    n_inv = len(_json.loads(ip.read_text(encoding='utf-8')).get('items', []))
+                except Exception:
+                    pass
+            self.msg('log', 'Найдены данные прошлого прогона: ' +
+                     ', '.join(f'{STATUS_RU.get(k, k)}: {v}' for k, v in sorted(counts.items())) +
+                     (f'. Видео в последнем анализе: {n_inv}.' if n_inv else ''))
+            self.msg('phase', 'Готов к работе. Данные прошлого прогона загружены — '
+                              'отчёты на вкладке «Отчёты».')
+        except Exception:
+            pass
 
     # ================= сообщения из рабочих потоков =================
     def msg(self, kind, *a):
@@ -117,12 +153,22 @@ class App:
             try:
                 while True:
                     kind, a = self.q.get_nowait()
-                    self._dispatch(kind, a)
+                    try:
+                        self._dispatch(kind, a)
+                    except Exception:
+                        # одна ошибка не должна убивать весь интерфейс
+                        import traceback
+                        tb = traceback.format_exc()[-800:]
+                        self.log_line('Внутренняя ошибка интерфейса: ' + str(a[0] if a else kind))
+                        self.log_line(tb)
                     dirty = True
             except queue.Empty:
                 pass
             if dirty:
-                self.page.update()
+                try:
+                    self.page.update()
+                except Exception:
+                    pass
             await asyncio.sleep(0.15)
 
     def _dispatch(self, kind, a):
