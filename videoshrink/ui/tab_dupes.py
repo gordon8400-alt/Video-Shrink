@@ -10,7 +10,8 @@ from pathlib import Path
 import flet as ft
 
 from ..common import human, dur_str, resolve_tools, open_in_shell
-from ..dupes import scan, find_groups, quality_score, quarantine
+from ..dupes import (scan, find_groups, quality_score, quarantine,
+                     ALGO_HASH, ALGO_FRAMES, ALGO_NAME, ALGO_LABELS)
 
 GROUP_LIMIT_ROWS = 100
 
@@ -58,6 +59,13 @@ class TabDupes:
                                     input_filter=ft.NumbersOnlyInputFilter())
         self.ck_gpu = ft.Checkbox(label='GPU-декод (быстрее)',
                                   value=bool(app.st.get('dup_gpu', True)))
+        saved_algos = app.st.get('dup_algos') or [ALGO_HASH, ALGO_FRAMES]
+        self.ck_algo_hash = ft.Checkbox(label=ALGO_LABELS[ALGO_HASH],
+                                        value=ALGO_HASH in saved_algos)
+        self.ck_algo_frames = ft.Checkbox(label=ALGO_LABELS[ALGO_FRAMES],
+                                          value=ALGO_FRAMES in saved_algos)
+        self.ck_algo_name = ft.Checkbox(label=ALGO_LABELS[ALGO_NAME],
+                                        value=ALGO_NAME in saved_algos)
 
         # ---------- кнопки/прогресс ----------
         self.btn_run = ft.FilledButton('НАЙТИ ДУБЛИКАТЫ', icon=ft.Icons.COMPARE_ARROWS,
@@ -174,6 +182,18 @@ class TabDupes:
         if not out:
             self.app.error('Нет отчёта', 'Укажите папку для отчёта и кэша.')
             return
+        algos = []
+        if self.ck_algo_hash.value:
+            algos.append(ALGO_HASH)
+        if self.ck_algo_frames.value:
+            algos.append(ALGO_FRAMES)
+        if self.ck_algo_name.value:
+            algos.append(ALGO_NAME)
+        if not algos:
+            self.app.error('Дубликаты',
+                           'Отметьте хотя бы один алгоритм поиска:\n'
+                           'хэш и размер, кадры или совпадение имён.')
+            return
         try:
             tools = resolve_tools(self.app.st)
         except Exception as ex:
@@ -196,6 +216,7 @@ class TabDupes:
         self.app.st['dup_min_dur'] = _int(self.tf_min, 3)
         self.app.st['dup_jobs'] = _int(self.tf_jobs, 3)
         self.app.st['dup_gpu'] = bool(self.ck_gpu.value)
+        self.app.st['dup_algos'] = algos
         self.app.st['dup_quarantine'] = out
         self.app.save()
 
@@ -206,12 +227,12 @@ class TabDupes:
         self.results.controls = []
         self.btn_quarantine.disabled = True
         self.app.page.update()
-        self.app.page.run_thread(self._thread, srcs, out, tools)
+        self.app.page.run_thread(self._thread, srcs, out, tools, algos)
 
     def stop(self, e=None):
         self.cancel.set()
 
-    def _thread(self, srcs, out, tools):
+    def _thread(self, srcs, out, tools, algos):
         st = self.app.st
         msg = self.app.msg
         try:
@@ -227,11 +248,9 @@ class TabDupes:
             if self.cancel.is_set():
                 msg('dup_done', 'Остановлено. Кэш сохранён.', None)
                 return
-            exact, near = find_groups(items, thr, ratio, msg)
-            groups = ([('Точные копии', g) for g in
-                       sorted(exact, key=lambda g: -sum(items[i]['size'] for i in g))] +
-                      [('Похожие', g) for g in
-                       sorted(near, key=lambda g: -sum(items[i]['size'] for i in g))])
+            found = find_groups(items, thr, ratio, msg, algos=algos)
+            groups = [(label, sorted(g, key=lambda g: -sum(items[i]['size'] for i in g)))
+                      for label, g in found]
             msg('dup_groups', groups, items)
         except Exception as ex:
             msg('fatal', f'Поиск дубликатов прерван: {ex}')

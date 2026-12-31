@@ -38,6 +38,8 @@ def make_fixtures():
                     '-c:v', 'mpeg4', '-q:v', '10',
                     '-c:a', 'aac', '-b:a', '64k', str(SRC / 'clip2.avi')], check=True)
     shutil.copy(SRC / 'clip1.mov', SRC / 'dup_of_clip1.mov')
+    (SRC / 'sub').mkdir(exist_ok=True)
+    shutil.copy(SRC / 'clip1.mov', SRC / 'sub' / 'clip1.avi')   # то же имя, другая папка
     subprocess.run([ff, *base_cmd,
                     '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=4',
                     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
@@ -67,7 +69,7 @@ def main():
 
     # 1. скан
     inv = scan_worker(st['sources'], st, tools, cancel, msg)
-    assert len(inv['items']) == 4, f'ожидали 4 видео, нашли {len(inv["items"])}'
+    assert len(inv['items']) == 5, f'ожидали 5 видео, нашли {len(inv["items"])}'
     assert {i['name']: i['action'] for i in inv['items']}['big_h264.mp4'] == 'encode'
     print('скан OK')
 
@@ -75,7 +77,7 @@ def main():
     assert save_analysis_history(st['output'], inv)
     hist = list_analysis_history(st['output'])
     assert hist, 'история пуста'
-    assert len(load_analysis_file(st['output'], hist[0])['items']) == 4
+    assert len(load_analysis_file(st['output'], hist[0])['items']) == 5
     assert delete_analysis_file(st['output'], hist[0])
     assert not list_analysis_history(st['output'])
     print('история анализа OK')
@@ -108,9 +110,16 @@ def main():
 
     # 6. дубликаты
     ditems, _ = dupe_scan([str(SRC)], str(OUT), 8, 1, 2, False, cancel, msg, tools)
-    exact, near = find_groups(ditems, 10, 0.7, msg)
+    found = find_groups(ditems, 10, 0.7, msg)
+    labels = {label: groups for label, groups in found}
+    exact = labels.get('Точные копии (хэш и размер)', [])
+    names = labels.get('Совпадение имён', [])
     assert len(exact) >= 1, 'точная копия (clip1/dup_of_clip1) не найдена'
-    print('дубликаты OK')
+    assert len(names) >= 1, 'имена clip1 в разных папках не сгруппированы'
+    # один алгоритм
+    found_hash = find_groups(ditems, 10, 0.7, msg, algos=['hash'])
+    assert all(label == 'Точные копии (хэш и размер)' for label, _ in found_hash)
+    print('дубликаты OK (хэш + имена)')
 
     print('=' * 40)
     print('ALL CORE TESTS PASSED')

@@ -16,5 +16,6 @@
  "dup_min_dur": 3,
  "dup_jobs": 3,
  "dup_gpu": true,
- "dup_quarantine": ""
+ "dup_quarantine": "",
+ "dup_algos": null
 }

@@ -15,7 +15,7 @@ import flet_video
 from ..common import human, dur_str, norm, open_in_shell, resolve_tools
 from ..core import (est_factor, result_summary, load_state,
                     list_analysis_history, load_analysis_file, delete_analysis_file)
-from ..replace import collect_replaceable, replace_originals
+from ..replace import collect_replaceable, replace_originals, fix_creation_dates
 
 STATUS_LABELS = {
     'done': 'Сжато', 'kept_original': 'Оставлен оригинал', 'error': 'Ошибка',
@@ -464,6 +464,9 @@ class TabReport:
                                              on_click=self.select_all_replace)
         self.btn_sel_none = ft.OutlinedButton('Снять выбор', icon=ft.Icons.CLEAR_ALL,
                                               on_click=self.clear_replace_sel)
+        self.btn_fix_dates = ft.OutlinedButton('Исправить даты создания (по метаданным)',
+                                               icon=ft.Icons.EVENT_AVAILABLE,
+                                               on_click=self.fix_dates_clicked)
         self.dd_sort_r = ft.Dropdown(
             value=SORTS[0], options=[ft.DropdownOption(c) for c in SORTS],
             label='Сортировка', width=210,
@@ -482,7 +485,8 @@ class TabReport:
                     ft.Text('Замена оригиналов', weight=ft.FontWeight.BOLD, size=13,
                             color=ft.Colors.RED_200),
                     ft.Row([self.btn_check_replace, self.btn_replace, self.btn_sel_all,
-                            self.btn_sel_none, self.dd_sort_r, self.lbl_replace],
+                            self.btn_sel_none, self.btn_fix_dates, self.dd_sort_r,
+                            self.lbl_replace],
                            spacing=10, wrap=True),
                 ], spacing=6),
                 bgcolor=ft.Colors.with_opacity(0.06, ft.Colors.RED),
@@ -580,6 +584,36 @@ class TabReport:
         self._replace_sel.clear()
         self._fill_result_list()
         self._upd_replace_label()
+
+    def fix_dates_clicked(self, e=None):
+        """Проставить «Дату создания» уже сжатым файлам по дате съёмки из метаданных."""
+        if not self.app.st.get('output'):
+            self.app.info('Даты', 'Сначала укажите папку результатов.')
+            return
+        try:
+            tools = resolve_tools(self.app.st)
+        except Exception as ex:
+            self.app.error('ffmpeg', str(ex))
+            return
+
+        def do_it():
+            self.app.page.run_thread(self._fix_dates_thread, tools)
+        self.app.confirm(
+            'Исправление дат создания',
+            'У сжатых файлов (статусы «Сжато» и «Заменён») будет установлена «Дата '
+            'создания» = дате съёмки из метаданных видео. Операция безопасна и не '
+            'меняет содержимое файлов. Продолжить?',
+            do_it, yes_label='Исправить')
+
+    def _fix_dates_thread(self, tools):
+        try:
+            self.app.msg('phase', 'Исправляю даты создания…')
+            fixed, skipped, errors = fix_creation_dates(self.app.st['output'], tools,
+                                                        self.app.cancel, self.app.msg)
+            self.app.msg('replace_summary', dict(ok=fixed, err=errors, skip=skipped,
+                                                 saved=0, dates_only=True))
+        except Exception as ex:
+            self.app.msg('fatal', f'Исправление дат прервано: {ex}')
 
     def find_replaceable(self, e=None):
         """Проверка: какие «Сжато»-пары реально готовы к замене."""
@@ -702,11 +736,17 @@ class TabReport:
             self.mode = 'result'
             self.seg_mode.selected = {'result'}
             self.rebuild()
-            self.app.info('Замена оригиналов',
-                          f"Заменено: {summ['ok']}, ошибок: {summ['err']}, "
-                          f"пропущено: {summ['skip']}.\n"
-                          f"Оригиналы сохранены в папке originals_backup "
-                          f"(освобождено {human(summ['saved'])}).")
+            if summ.get('dates_only'):
+                self.app.info('Исправление дат',
+                              f"Обновлено дат: {summ['ok']}, без даты в метаданных: "
+                              f"{summ['skip']}, ошибок: {summ['err']}.\n"
+                              f"Проверьте «Дату создания» в свойствах файлов.")
+            else:
+                self.app.info('Замена оригиналов',
+                              f"Заменено: {summ['ok']}, ошибок: {summ['err']}, "
+                              f"пропущено: {summ['skip']}.\n"
+                              f"Оригиналы сохранены в папке originals_backup "
+                              f"(освобождено {human(summ['saved'])}).")
             return True
         if kind == 'replaced':
             _, name, bpath = a

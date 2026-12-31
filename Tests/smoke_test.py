@@ -173,10 +173,11 @@ def main():
     def dupes_show():
         ditems = [dict(path=f'/tmp/d{i}.mp4', size=100 + i, dur=10.0, w=1920, h=1080,
                        codec='h264', br=2000, hashes=list(range(12))) for i in range(3)]
-        app.tab_dupes._show_groups([('Точные копии', [0, 1, 2])], ditems)
+        app.tab_dupes._show_groups([('Точные копии (хэш и размер)', [0, 1, 2])], ditems)
         assert app.tab_dupes.results.controls
-        app.tab_dupes._on_keep('Точные копии0', '/tmp/d1.mp4')
-        assert app.tab_dupes._del['Точные копии0'] == {'/tmp/d0.mp4', '/tmp/d2.mp4'}
+        gid = list(app.tab_dupes._members.keys())[0]
+        app.tab_dupes._on_keep(gid, '/tmp/d1.mp4')
+        assert app.tab_dupes._del[gid] == {'/tmp/d0.mp4', '/tmp/d2.mp4'}
     fails += not step('dupes groups + keep switch', dupes_show)
 
     def dupes_finish():

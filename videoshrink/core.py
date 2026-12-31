@@ -499,9 +499,12 @@ def encode_one(it, target, st, tools, cancel, state, slock, msg, procs, idx, tot
             os.utime(target, (it['mtime'], it['mtime']))
         except OSError:
             pass
-        # дата создания оригинала (Windows «Дата создания»): ffmpeg её не переносит
-        from .common import preserve_creation_time
-        preserve_creation_time(it['path'], target)
+        # «Дата создания» файла: сначала реальная дата съёмки из метаданных
+        # контейнера (creation_time), затем время создания файла-оригинала.
+        # ffmpeg сам этого не делает — используется WinAPI.
+        from .common import set_win_creation_time, parse_creation_epoch
+        ct = parse_creation_epoch(it.get('creation')) or it.get('ctime') or it.get('mtime')
+        set_win_creation_time(target, ct)
         finish('done', '', out_size)
     except Exception as e:
         try:

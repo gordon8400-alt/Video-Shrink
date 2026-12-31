@@ -140,3 +140,38 @@ def replace_originals(records, out_root, tools, cancel, msg, verifier=None):
             msg('log', f'✗ {name}: {str(e)[:300]}')
     msg('replace_done', n_ok, n_err, n_skip, saved_total)
     return dict(ok=n_ok, err=n_err, skip=n_skip, saved=saved_total)
+
+
+def fix_creation_dates(out_root, tools, cancel, msg):
+    """Проставляет «Дату создания» сжатым файлам по дате съёмки из метаданных
+    (для файлов, сжатых до появления этой функции). Обрабатывает записи state.json
+    со статусами done/replaced. Возвращает (исправлено, пропущено, ошибок)."""
+    from .common import set_win_creation_time, metadata_creation_epoch
+    state = load_state(out_root)
+    fixed = skipped = errors = 0
+    for key, rec in state.get('files', {}).items():
+        if cancel.is_set():
+            break
+        if rec.get('status') not in ('done', 'replaced'):
+            continue
+        out = rec.get('out', '')
+        if not out or not os.path.exists(out):
+            skipped += 1
+            continue
+        try:
+            ct = metadata_creation_epoch(out, tools)
+            if ct is None and rec.get('backup') and os.path.exists(rec['backup']):
+                ct = metadata_creation_epoch(rec['backup'], tools)
+            if ct is None:
+                skipped += 1
+                msg('log', f'⊘ нет даты в метаданных: {os.path.basename(out)}')
+                continue
+            if set_win_creation_time(out, ct):
+                fixed += 1
+                msg('log', f'✓ дата создания установлена: {os.path.basename(out)}')
+            else:
+                skipped += 1
+        except Exception as e:
+            errors += 1
+            msg('log', f'✗ {os.path.basename(out)}: {str(e)[:200]}')
+    return fixed, skipped, errors

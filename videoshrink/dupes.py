@@ -210,8 +210,16 @@ def scan(sources, out_dir, samples, min_dur, jobs, use_gpu, cancel, msg, tools):
     return items, errors
 
 
-def find_groups(items, thr, min_ratio, msg):
-    """Возвращает (exact_groups, near_groups) — списки списков индексов."""
+ALGO_HASH = 'hash'      # точные копии: размер + быстрый хэш
+ALGO_FRAMES = 'frames'  # похожие: перцептивные отпечатки кадров
+ALGO_NAME = 'name'      # одинаковое имя файла (без расширения)
+ALGO_LABELS = {ALGO_HASH: 'Точные копии (хэш и размер)',
+               ALGO_FRAMES: 'Похожие (кадры)',
+               ALGO_NAME: 'Совпадение имён'}
+
+
+def find_groups(items, thr, min_ratio, msg, algos=(ALGO_HASH, ALGO_FRAMES, ALGO_NAME)):
+    """Ищет группы выбранными алгоритмами. Возвращает [(метка, [индексы]), ...]."""
     n = len(items)
     parent = list(range(n))
 
@@ -226,63 +234,90 @@ def find_groups(items, thr, min_ratio, msg):
         if ra != rb:
             parent[rb] = ra
 
-    exact = []
-    by_size = {}
-    for i, it in enumerate(items):
-        by_size.setdefault(it['size'], []).append(i)
+    result = []
     exact_idx = set()
-    for size, idxs in by_size.items():
-        if len(idxs) < 2:
-            continue
-        by_hash = {}
-        for i in idxs:
-            h = quick_hash(items[i]['path'])
-            if h:
-                by_hash.setdefault(h, []).append(i)
-        for h, group in by_hash.items():
-            if len(group) > 1:
-                exact.append(group)
-                for i in group:
-                    exact_idx.add(i)
-                for i in group[1:]:
-                    union(group[0], i)
-    msg('log', f'Точных копий (групп): {len(exact)}')
 
-    band_map = {}
-    for i, it in enumerate(items):
-        for h in it['hashes']:
-            for b in range(4):
-                band = (h >> (16 * b)) & 0xFFFF
-                band_map.setdefault((b, band), set()).add(i)
-    cand = set()
-    for s in band_map.values():
-        if len(s) < 2 or len(s) > 300:
-            continue
-        lst = sorted(s)
-        for a in range(len(lst)):
-            for b in range(a + 1, len(lst)):
-                cand.add((lst[a], lst[b]))
-    msg('log', f'Пар-кандидатов на похожие: {len(cand)}')
-    for (i, j) in cand:
-        if find(i) == find(j):
-            continue
-        a, b = items[i], items[j]
-        da, db = a['dur'], b['dur']
-        if da and db:
-            r = min(da, db) / max(da, db)
-            if r < 0.8:
+    # --- алгоритм 1: точные копии (размер + быстрый хэш краёв файла) ---
+    if ALGO_HASH in algos:
+        exact = []
+        by_size = {}
+        for i, it in enumerate(items):
+            by_size.setdefault(it['size'], []).append(i)
+        for size, idxs in by_size.items():
+            if len(idxs) < 2:
                 continue
-        score, m = best_match(a['hashes'], b['hashes'], thr)
-        if m >= 4 and score >= min_ratio:
-            union(i, j)
-    groups = {}
-    for i in range(n):
-        if i in exact_idx:
-            continue
-        groups.setdefault(find(i), []).append(i)
-    near = [g for g in groups.values() if len(g) > 1]
-    msg('log', f'Похожих (групп): {len(near)}')
-    return exact, near
+            by_hash = {}
+            for i in idxs:
+                h = quick_hash(items[i]['path'])
+                if h:
+                    by_hash.setdefault(h, []).append(i)
+            for h, group in by_hash.items():
+                if len(group) > 1:
+                    exact.append(group)
+                    for i in group:
+                        exact_idx.add(i)
+                    for i in group[1:]:
+                        union(group[0], i)
+        msg('log', f'[хэш и размер] Точных копий (групп): {len(exact)}')
+        if exact:
+            result.append((ALGO_LABELS[ALGO_HASH], exact))
+
+    # --- алгоритм 2: похожие по перцептивным отпечаткам кадров ---
+    if ALGO_FRAMES in algos:
+        band_map = {}
+        for i, it in enumerate(items):
+            for h in it['hashes']:
+                for b in range(4):
+                    band = (h >> (16 * b)) & 0xFFFF
+                    band_map.setdefault((b, band), set()).add(i)
+        cand = set()
+        for s in band_map.values():
+            if len(s) < 2 or len(s) > 300:
+                continue
+            lst = sorted(s)
+            for a in range(len(lst)):
+                for b in range(a + 1, len(lst)):
+                    cand.add((lst[a], lst[b]))
+        msg('log', f'[кадры] Пар-кандидатов на похожие: {len(cand)}')
+        n_near = 0
+        for (i, j) in cand:
+            if find(i) == find(j):
+                continue
+            a, b = items[i], items[j]
+            da, db = a['dur'], b['dur']
+            if da and db:
+                r = min(da, db) / max(da, db)
+                if r < 0.8:
+                    continue
+            score, m = best_match(a['hashes'], b['hashes'], thr)
+            if m >= 4 and score >= min_ratio:
+                union(i, j)
+                n_near += 1
+        groups = {}
+        for i in range(n):
+            if i in exact_idx:
+                continue
+            groups.setdefault(find(i), []).append(i)
+        near = [g for g in groups.values() if len(g) > 1]
+        msg('log', f'[кадры] Похожих (групп): {len(near)}')
+        if near:
+            result.append((ALGO_LABELS[ALGO_FRAMES], near))
+
+    # --- алгоритм 3: одинаковое имя файла (без расширения) ---
+    if ALGO_NAME in algos:
+        by_stem = {}
+        for i, it in enumerate(items):
+            stem = os.path.splitext(os.path.basename(it['path']))[0].lower().strip()
+            by_stem.setdefault(stem, []).append(i)
+        name_groups = [g for g in by_stem.values() if len(g) > 1]
+        for g in name_groups:
+            for i in g[1:]:
+                union(g[0], i)
+        msg('log', f'[имена] Групп с одинаковым именем: {len(name_groups)}')
+        if name_groups:
+            result.append((ALGO_LABELS[ALGO_NAME], name_groups))
+
+    return result
 
 
 def quarantine(files, quarantine_root, cancel, msg):

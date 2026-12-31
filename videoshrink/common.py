@@ -21,7 +21,7 @@ SETTINGS_FILE = APP_DIR / "settings.json"
 DEFAULTS = dict(sources=[], output="", cq=28, jobs=2, min_size_mb=10, bpp_min=0.05,
                 skip_hdr=True, downscale=False, ffmpeg_dir="", exclusions=[],
                 cpu_fallback=False, dup_samples=12, dup_thr=10, dup_ratio=0.7,
-                dup_min_dur=3, dup_jobs=3, dup_gpu=True, dup_quarantine="")
+                dup_min_dur=3, dup_jobs=3, dup_gpu=True, dup_quarantine="", dup_algos=None)
 
 
 def norm(p):
@@ -48,12 +48,24 @@ def save_settings(st):
 
 
 def resolve_tools(st):
-    """Возвращает (ffmpeg, ffprobe): сначала PATH, потом папка из настроек."""
+    """Возвращает (ffmpeg, ffprobe): встроенный (портативная сборка), PATH,
+    затем папка из настроек."""
+    candidates_ff, candidates_fp = [], []
+    bundled = APP_DIR / "ffmpeg" / "bin"
+    if (bundled / "ffmpeg.exe").exists():
+        candidates_ff.append(str(bundled / "ffmpeg.exe"))
+    if (bundled / "ffprobe.exe").exists():
+        candidates_fp.append(str(bundled / "ffprobe.exe"))
     d = st.get("ffmpeg_dir") or ""
-    ff = shutil.which("ffmpeg") or (str(Path(d) / "ffmpeg.exe")
-                                    if d and (Path(d) / "ffmpeg.exe").exists() else None)
-    fp = shutil.which("ffprobe") or (str(Path(d) / "ffprobe.exe")
-                                     if d and (Path(d) / "ffprobe.exe").exists() else None)
+    candidates_ff.append(shutil.which("ffmpeg"))
+    candidates_fp.append(shutil.which("ffprobe"))
+    if d:
+        if (Path(d) / "ffmpeg.exe").exists():
+            candidates_ff.append(str(Path(d) / "ffmpeg.exe"))
+        if (Path(d) / "ffprobe.exe").exists():
+            candidates_fp.append(str(Path(d) / "ffprobe.exe"))
+    ff = next((x for x in candidates_ff if x), None)
+    fp = next((x for x in candidates_fp if x), None)
     if not ff or not fp:
         raise RuntimeError("Не найдены ffmpeg.exe / ffprobe.exe.\n"
                            "Укажите папку с ними в настройках (вкладка «Сжатие») или добавьте в PATH.")
@@ -110,6 +122,40 @@ def set_win_creation_time(path, epoch_seconds):
             kernel32.CloseHandle(h)
     except Exception:
         return False
+
+
+def parse_creation_epoch(s):
+    """Парсит метку времени создания из метаданных контейнера
+    ('2014-03-12T08:12:22.000000Z', '2014-03-12 08:12:22') -> epoch, или None."""
+    if not s:
+        return None
+    try:
+        from datetime import datetime, timezone
+        t = str(s).strip().replace('T', ' ')
+        if t.endswith('Z'):
+            t = t[:-1]
+        t = t.split('.')[0]
+        dt = datetime.strptime(t, '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
+        epoch = dt.timestamp()
+        if 1 < epoch < 4102444800:        # 1971..2100 — отбрасываем мусор
+            return epoch
+    except Exception:
+        pass
+    return None
+
+
+def metadata_creation_epoch(path, tools=None):
+    """Реальная дата съёмки из метаданных контейнера (creation_time), или None."""
+    try:
+        if tools is None:
+            tools = resolve_tools(load_settings())
+        from .core import probe_file, parse_probe
+        it = parse_probe(probe_file(tools[1], path), path)
+        if it:
+            return parse_creation_epoch(it.get('creation'))
+    except Exception:
+        pass
+    return None
 
 
 def preserve_creation_time(src, dst):
